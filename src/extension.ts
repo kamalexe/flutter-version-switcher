@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 import * as cp from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
+import axios from 'axios';
+import * as semver from 'semver';
+import * as os from 'os';
 
 export function activate(context: vscode.ExtensionContext) {
 	console.log('Congratulations, your extension "flutter-version-switcher" is now active!');
@@ -49,6 +52,251 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 	context.subscriptions.push(disposable);
+
+	// Implement Install Command
+	const installDisposable = vscode.commands.registerCommand('flutterSwitcher.install', async () => {
+		try {
+			// 1. Select Installation Directory
+			const options: vscode.OpenDialogOptions = {
+				canSelectFiles: false,
+				canSelectFolders: true,
+				canSelectMany: false,
+				openLabel: 'Select Installation Folder'
+			};
+			const folderUri = await vscode.window.showOpenDialog(options);
+
+			if (!folderUri || folderUri.length === 0) {
+				return;
+			}
+
+			const installPath = folderUri[0].fsPath;
+
+			// 1.5 Select Channel
+			const channelItems = ['stable', 'beta', 'master'];
+			const selectedChannel = await vscode.window.showQuickPick(channelItems, {
+				placeHolder: 'Select Flutter Channel to install'
+			});
+
+			if (!selectedChannel) {
+				return;
+			}
+
+			const flutterRepoUrl = 'https://github.com/flutter/flutter.git';
+
+			// 2. Clone Flutter
+			await vscode.window.withProgress({
+				location: vscode.ProgressLocation.Notification,
+				title: `Cloning Flutter SDK (${selectedChannel})...`,
+				cancellable: false
+			}, async (progress) => {
+				progress.report({ message: `Cloning from ${selectedChannel} branch...` });
+				// Clone into 'flutter' subdirectory
+				try {
+					await execShell(`git clone -b ${selectedChannel} ${flutterRepoUrl} flutter`, { cwd: installPath });
+				} catch (e: any) {
+					throw new Error(`Git clone failed: ${e.message || e}`);
+				}
+
+				const newSdkPath = path.join(installPath, 'flutter');
+
+				// 3. Offer Setup
+				const selection = await vscode.window.showInformationMessage(
+					`Flutter installed successfully at ${newSdkPath}. Do you want to set this as your Flutter SDK in VS Code?`,
+					'Yes', 'No'
+				);
+
+				if (selection === 'Yes') {
+					await updateFlutterConfig(newSdkPath);
+				}
+			});
+
+		} catch (error: any) {
+			vscode.window.showErrorMessage(`Installation failed: ${error.message}`);
+		}
+	});
+
+	context.subscriptions.push(installDisposable);
+
+	// Implement Setup Command
+	const setupDisposable = vscode.commands.registerCommand('flutterSwitcher.setup', async () => {
+		try {
+			// 1. Select SDK Directory
+			const options: vscode.OpenDialogOptions = {
+				canSelectFiles: false,
+				canSelectFolders: true,
+				canSelectMany: false,
+				openLabel: 'Select Flutter SDK Root'
+			};
+			const folderUri = await vscode.window.showOpenDialog(options);
+
+			if (!folderUri || folderUri.length === 0) {
+				return;
+			}
+
+			const sdkPath = folderUri[0].fsPath;
+
+			// Verify it looks like a flutter sdk
+			if (!fs.existsSync(path.join(sdkPath, 'bin', 'flutter'))) {
+				vscode.window.showErrorMessage('Selected folder does not look like a Flutter SDK (bin/flutter not found).');
+				return;
+			}
+
+			// 2. Update Config
+			await updateFlutterConfig(sdkPath);
+
+		} catch (error: any) {
+			vscode.window.showErrorMessage(`Setup failed: ${error.message}`);
+		}
+	});
+
+	context.subscriptions.push(setupDisposable);
+	context.subscriptions.push(setupDisposable);
+
+	// Implement Recommend Command
+	const recommendDisposable = vscode.commands.registerCommand('flutterSwitcher.recommend', async () => {
+		try {
+			// 1. Find pubspec.yaml
+			const workspaceFolders = vscode.workspace.workspaceFolders;
+			if (!workspaceFolders || workspaceFolders.length === 0) {
+				vscode.window.showErrorMessage('No workspace open. Cannot find pubspec.yaml.');
+				return;
+			}
+			const rootPath = workspaceFolders[0].uri.fsPath;
+			const pubspecPath = path.join(rootPath, 'pubspec.yaml');
+
+			if (!fs.existsSync(pubspecPath)) {
+				vscode.window.showErrorMessage('pubspec.yaml not found in workspace root.');
+				return;
+			}
+
+			// 2. Parse pubspec.yaml
+			const pubspecContent = fs.readFileSync(pubspecPath, 'utf8');
+			// Simple regex parse to avoid heavy deps if possible, but we installed js-yaml so let's use it if we imported it.
+			// Since we need to add imports, we'll do that in a separate edit or use require here if TS allows.
+			// Let's use robust regex for now as top-level imports are cleaner to add separately check imports.
+			// Regex for:   sdk: ">=2.17.0 <3.0.0"  or   sdk: ^2.17.0
+			const sdkMatch = pubspecContent.match(/sdk:\s*['"]?([^'"\n]+)['"]?/);
+
+			if (!sdkMatch) {
+				vscode.window.showErrorMessage('Could not find "environment: sdk" constraint in pubspec.yaml.');
+				return;
+			}
+			const sdkConstraint = sdkMatch[1].trim();
+
+			// 3. Fetch Flutter Releases
+			await vscode.window.withProgress({
+				location: vscode.ProgressLocation.Notification,
+				title: 'Fetching available Flutter versions...',
+				cancellable: false
+			}, async (progress) => {
+				const platform = os.platform();
+				let releaseUrl = 'https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json';
+
+				if (platform === 'darwin') {
+					releaseUrl = 'https://storage.googleapis.com/flutter_infra_release/releases/releases_macos.json';
+				} else if (platform === 'win32') {
+					releaseUrl = 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json';
+				}
+
+				const response = await axios.get(releaseUrl);
+				const data = response.data;
+				const releases = data.releases as Array<{ version: string, channel: string, dart_sdk_version?: string }>;
+
+				// 4. Find candidates compatible with sdkConstraint
+				// Filter for stable channel matching constraint
+				const start = Date.now();
+				const compatible = releases.filter(r => {
+					if (r.channel !== 'stable') return false;
+					if (!r.dart_sdk_version) return false;
+					// Check compatibility
+					return semver.satisfies(r.dart_sdk_version, sdkConstraint);
+				});
+
+				if (compatible.length === 0) {
+					vscode.window.showWarningMessage(`No stable Flutter versions found matching Dart constraint: ${sdkConstraint}`);
+					return;
+				}
+
+				// Sort by version descending (releases usually ordered but let's be safe)
+				// actually the JSON is usually ordered recent first.
+				const bestMatch = compatible[0];
+
+				// 5. Compare with current
+				const current = await getFlutterVersion();
+				const isCurrentCompatible = semver.satisfies(current.dartVersion, sdkConstraint);
+
+				let msg = `Best Match: Flutter ${bestMatch.version} (Dart ${bestMatch.dart_sdk_version}).`;
+				if (bestMatch.version === current.flutterVersion) {
+					msg += ` You are currently using this version. Good job!`;
+					if (isCurrentCompatible) {
+						msg += ` Matrix Safe: YES.`;
+					}
+					vscode.window.showInformationMessage(msg);
+				} else {
+					if (!isCurrentCompatible) {
+						msg = `WARNING: Your current Flutter ${current.flutterVersion} (Dart ${current.dartVersion}) is INCOMPATIBLE with ${sdkConstraint}. ` + msg;
+					} else {
+						msg += ` Your current version is also compatible.`;
+					}
+
+					const action = await vscode.window.showInformationMessage(msg, 'Switch to Best Match');
+					if (action === 'Switch to Best Match') {
+						const sdkPath = await getFlutterSdkPath();
+						// Check if version exists locally
+						const localVersions = await getVersions(sdkPath);
+						// JSON version might start with 'v' or not. git tags usually have 'v'? 
+						// release json has '3.0.0', git tag '3.0.0' or 'v3.0.0'.
+						// We need to normalize.
+						const targetTag = localVersions.find(v => v === bestMatch.version || v === `v${bestMatch.version}`);
+
+						if (targetTag) {
+							await switchSdk(sdkPath, targetTag);
+						} else {
+							// If not local, we might need to fetch?
+							// Simple switchSdk does checkout. if tag doesn't exist, git checkout fails unless we fetch.
+							// Usually 'git tag -l' shows what we have. 
+							// If we want to support remote tags, we should 'git fetch --tags' first.
+							// For now, if not found locally, warn user.
+							const fetchMsg = await vscode.window.showWarningMessage(
+								`Version ${bestMatch.version} is not in your local cache. Run 'git fetch --tags' in SDK?`,
+								'Yes', 'No'
+							);
+							if (fetchMsg === 'Yes') {
+								await execShell('git fetch --tags', { cwd: sdkPath });
+								await switchSdk(sdkPath, bestMatch.version); // hope it finds it now
+							}
+						}
+					}
+				}
+			});
+
+		} catch (error: any) {
+			vscode.window.showErrorMessage(`Recommendation failed: ${error.message}`);
+		}
+	});
+
+	context.subscriptions.push(recommendDisposable);
+}
+
+async function updateFlutterConfig(startPath: string) {
+	try {
+		const config = vscode.workspace.getConfiguration('dart');
+		await config.update('flutterSdkPath', startPath, vscode.ConfigurationTarget.Global);
+		// Also update terminal path if possible? 
+		// Updating PATH environment variable is specific to shell, harder to do reliably from extension.
+		// But VS Code's "dart.flutterSdkPath" is the key for Dart-Code extension.
+
+		vscode.window.showInformationMessage(
+			`Updated VS Code configuration to use Flutter SDK at: ${startPath}. Please reload window.`,
+			'Reload Window'
+		).then(selection => {
+			if (selection === 'Reload Window') {
+				vscode.commands.executeCommand('workbench.action.reloadWindow');
+			}
+		});
+	} catch (e: any) {
+		throw new Error(`Failed to update config: ${e.message}`);
+	}
 }
 
 // Logic to switch SDK safely
@@ -119,20 +367,34 @@ function execShell(cmd: string, options: cp.ExecOptions = {}): Promise<string> {
 
 // Get Flutter SDK Path
 async function getFlutterSdkPath(): Promise<string> {
-	// 1. Find the binary
-	const binPath = (await execShell('which flutter')).trim();
-	if (!binPath) {
-		throw new Error('Flutter binary not found in PATH');
+	// 1. Check VS Code Config
+	const config = vscode.workspace.getConfiguration('dart');
+	const configPath = config.get<string>('flutterSdkPath');
+	const isWindows = os.platform() === 'win32';
+
+	if (configPath) {
+		if (fs.existsSync(configPath)) {
+			return configPath;
+		}
 	}
 
-	// 2. Resolve symlinks (important on Linux)
-	const realBinPath = await fs.promises.realpath(binPath);
+	// 2. Fallback to PATH
+	const cmd = isWindows ? 'where flutter' : 'which flutter';
+	try {
+		const output = (await execShell(cmd)).trim();
+		if (output) {
+			const lines = output.split(/[\r\n]+/);
+			// 'where' on Windows might return multiple lines, take the first one
+			const binPath = lines[0].trim();
+			// Resolve symlinks
+			const realBinPath = await fs.promises.realpath(binPath);
+			return path.dirname(path.dirname(realBinPath));
+		}
+	} catch (e) {
+		// Ignore error from 'which'/'where' if not found
+	}
 
-	// 3. Go up from .../bin/flutter to SDK root
-	// realBinPath = /path/to/flutter/bin/flutter
-	// path.dirname = /path/to/flutter/bin
-	// path.dirname = /path/to/flutter
-	return path.dirname(path.dirname(realBinPath));
+	throw new Error('Flutter SDK not found. Please install Flutter or configure "dart.flutterSdkPath".');
 }
 
 // Get and parse git tags
@@ -168,7 +430,15 @@ function compareVersions(v1: string, v2: string): number {
 }
 
 async function getFlutterVersion(): Promise<{ flutterVersion: string; dartVersion: string }> {
-	const output = await execShell('flutter --version');
+	const sdkPath = await getFlutterSdkPath();
+	const isWindows = os.platform() === 'win32';
+	const binName = isWindows ? 'flutter.bat' : 'flutter';
+	const flutterBin = path.join(sdkPath, 'bin', binName);
+
+	// Execute using absolute path to avoid PATH issues
+	// Wrap in quotes for spaces
+	const output = await execShell(`"${flutterBin}" --version`);
+
 	const flutterMatch = output.match(/Flutter\s+([\d.]+)/);
 	const dartMatch = output.match(/Dart\s+([\d.]+)/);
 

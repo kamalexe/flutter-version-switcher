@@ -3,6 +3,10 @@
   "displayName": "flutter-version-switcher",
   "description": "Switch Flutter SDK versions using git tags",
   "version": "0.0.1",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kamalexe/flutter-version-switcher.git"
+  },
   "engines": {
     "vscode": "^1.107.0"
   },
@@ -10,7 +14,10 @@
     "Other"
   ],
   "activationEvents": [
-    "onCommand:flutterSwitcher.switch"
+    "onCommand:flutterSwitcher.switch",
+    "onCommand:flutterSwitcher.install",
+    "onCommand:flutterSwitcher.setup",
+    "onCommand:flutterSwitcher.recommend"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -18,6 +25,18 @@
       {
         "command": "flutterSwitcher.switch",
         "title": "Flutter: Switch SDK Version"
+      },
+      {
+        "command": "flutterSwitcher.install",
+        "title": "Flutter: Install SDK"
+      },
+      {
+        "command": "flutterSwitcher.setup",
+        "title": "Flutter: Reset SDK Path"
+      },
+      {
+        "command": "flutterSwitcher.recommend",
+        "title": "Flutter: Recommend Best SDK"
       }
     ]
   },
@@ -30,13 +49,21 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@types/vscode": "^1.107.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
-    "typescript-eslint": "^8.48.1",
+    "@types/vscode": "^1.107.0",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2",
     "eslint": "^9.39.1",
     "typescript": "^5.9.3",
-    "@vscode/test-cli": "^0.0.12",
-    "@vscode/test-electron": "^2.5.2"
+    "typescript-eslint": "^8.48.1"
+  },
+  "dependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node-fetch": "^2.6.13",
+    "@types/semver": "^7.7.1",
+    "axios": "^1.13.2",
+    "js-yaml": "^4.1.1",
+    "semver": "^7.7.3"
   }
 }

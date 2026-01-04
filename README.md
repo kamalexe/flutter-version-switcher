@@ -1,37 +1,55 @@
-# flutter-version-switcher README
+# Flutter Version Switcher for VS Code
 
-# Flutter Version Switcher
+Effortlessly manage your Flutter SDK versions directly from VS Code. Whether you need to switch between stable and beta channels, test against an older version, or set up a fresh environment, this extension handles it safely using Git.
 
-Effortlessly switch between different Flutter SDK versions (stable, beta, dev, or specific versions) directly from VS Code. This extension leverages your local Flutter SDK's git tags to allow you to hop between versions without leaving your editor.
+## 🚀 Features
 
-## Features
+### 1. 🔀 Switch Versions (`Flutter: Switch SDK Version`)
+Instantly switch your active Flutter SDK to any version available in your git history.
+- **Auto-Discovery**: Lists all versions (git tags) from your installed SDK.
+- **Safety Checks**: Prevents switching if you have uncommitted changes in your SDK to avoid data loss.
+- **Auto-Doctor**: Runs `flutter doctor` immediately after switching.
 
-- **Auto-Detect SDK**: Automatically finds your Flutter SDK path using your system PATH.
-- **Version Management**: Lists all available git tags (versions) from your Flutter SDK.
-- **Safe Switching**: Checks for uncommitted changes in your SDK before switching to prevent data loss.
-- **Instant Validation**: Runs `flutter doctor` automatically after switching to ensure your environment is healthy.
-- **Quick Reload**: Prompts to reload VS Code to apply the new SDK version immediately.
+### 2. ✨ Smart Recommendation (`Flutter: Recommend Best SDK`)
+Not sure which Flutter version to use for a project?
+- **Analysis**: Reads your project's `pubspec.yaml` to understand its Dart constraints.
+- **Matrix Check**: Fetches official release data from Google to find the **best stable version** that matches your project.
+- **One-Click Fix**: If you are on an incompatible version, it offers to switch you to the correct one instantly.
 
-## Requirements
+### 3. 📥 Install Flutter (`Flutter: Install SDK`)
+Need a fresh SDK?
+- **Easy Setup**: Clones the official Flutter repo to a folder of your choice.
+- **Channel Selection**: Choose between `stable`, `beta`, or `master` channels.
+- **Auto-Config**: Automatically sets up VS Code to use the newly installed SDK.
 
-- **Flutter SDK**: Must be installed and available in your system `PATH`.
-- **Git**: The Flutter SDK must be a git repository (standard installation).
-- **Permissions**: Write access to the Flutter SDK directory to perform `git checkout`.
+### 4. ⚙️ Easy Configuration (`Flutter: Reset SDK Path`)
+- Quickly point VS Code (`dart.flutterSdkPath`) to a different Flutter installation.
+- Validates that the selected folder is a valid Flutter SDK.
 
-## usage
+## 📦 Installation
 
-1. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
-2. Type **Flutter: Switch SDK Version**.
-3. Select the desired version from the list.
-4. Wait for the switch to complete and reload the window when prompted.
+1. Install via VS Code Marketplace (Coming Soon) or manually from VSIX.
+2. Ensure you have **Git** installed and available in your PATH.
 
-## Known Issues
+## 📖 Usage
 
-- Switching versions may take a few moments depending on your internet connection (if git needs to fetch) and disk speed.
-- Ensure no other processes are locking the Flutter SDK files during the switch.
+1. Open the **Command Palette** (`Ctrl+Shift+P` or `Cmd+Shift+P`).
+2. Type `Flutter:` to see available commands:
+   - `Flutter: Switch SDK Version` - Change version.
+   - `Flutter: Recommend Best SDK` - Check compatibility.
+   - `Flutter: Install SDK` - Download fresh Flutter.
+   - `Flutter: Reset SDK Path` - Change active SDK folder.
 
-## Release Notes
+## 🔧 Developer Guide & Architecture
 
-* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
+Want to contribute or understand how it works? 
+check out [CONTRIBUTING.md](./CONTRIBUTING.md) for detailed architectural documentation.
 
-**Enjoy!**
+### Quick Start
+1. Clone the repo.
+2. Run `npm install`.
+3. Press `F5` to start debugging.
+
+## License
+MIT
+
