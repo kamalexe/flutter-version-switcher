@@ -9,12 +9,14 @@ Instantly switch your active Flutter SDK to any version available in your git hi
 - **Auto-Discovery**: Lists all versions (git tags) from your installed SDK.
 - **Safety Checks**: Prevents switching if you have uncommitted changes in your SDK to avoid data loss.
 - **Auto-Doctor**: Runs `flutter doctor` immediately after switching.
+  ![flutter sdk change](https://github.com/user-attachments/assets/cf029a58-f41b-4c35-820b-9652e30c4c11)
 
 ### 2. ✨ Smart Recommendation (`Flutter: Recommend Best SDK`)
 Not sure which Flutter version to use for a project?
 - **Analysis**: Reads your project's `pubspec.yaml` to understand its Dart constraints.
 - **Matrix Check**: Fetches official release data from Google to find the **best stable version** that matches your project.
 - **One-Click Fix**: If you are on an incompatible version, it offers to switch you to the correct one instantly.
+![flutter best sdk recommendation](https://github.com/user-attachments/assets/e9eb2ad9-5e46-4f92-93e8-07865de983c3)
 
 ### 3. 📥 Install Flutter (`Flutter: Install SDK`)
 Need a fresh SDK?
