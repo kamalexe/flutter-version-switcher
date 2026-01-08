@@ -4,19 +4,18 @@ Effortlessly manage your Flutter SDK versions directly from VS Code. Whether you
 
 ## 🚀 Features
 
-### 1. 🔀 Switch Versions (`Flutter: Switch SDK Version`)
-Instantly switch your active Flutter SDK to any version available in your git history.
-- **Auto-Discovery**: Lists all versions (git tags) from your installed SDK.
-- **Safety Checks**: Prevents switching if you have uncommitted changes in your SDK to avoid data loss.
-- **Auto-Doctor**: Runs `flutter doctor` immediately after switching.
-  ![flutter sdk change](https://github.com/user-attachments/assets/cf029a58-f41b-4c35-820b-9652e30c4c11)
+### 1. ⚡ Instant Version Switching (`Flutter: Switch SDK Version`)
+Switch Flutter versions instantly without re-downloading artifacts or waiting for builds.
+- **Git Worktrees**: Uses git worktrees to maintain separate, isolated folders for each version (e.g., `flutter/versions/3.13.2`).
+- **Zero Cache Invalidation**: Switching doesn't touch your existing version's cache. Artifacts remain "warm" for when you switch back.
+- **Auto-Provisioning**: Automatically fetches tags, creates worktrees, and runs `flutter precache` only once.
+- **Non-Destructive**: Switch versions safely even if you have local changes in your current SDK.
 
 ### 2. ✨ Smart Recommendation (`Flutter: Recommend Best SDK`)
 Not sure which Flutter version to use for a project?
 - **Analysis**: Reads your project's `pubspec.yaml` to understand its Dart constraints.
 - **Matrix Check**: Fetches official release data from Google to find the **best stable version** that matches your project.
-- **One-Click Fix**: If you are on an incompatible version, it offers to switch you to the correct one instantly.
-![flutter best sdk recommendation](https://github.com/user-attachments/assets/e9eb2ad9-5e46-4f92-93e8-07865de983c3)
+- **One-Click Fix**: Instantly creates a worktree for the recommended version and switches you to it.
 
 ### 3. 📥 Install Flutter (`Flutter: Install SDK`)
 Need a fresh SDK?

@@ -150,7 +150,6 @@ export function activate(context: vscode.ExtensionContext) {
 	});
 
 	context.subscriptions.push(setupDisposable);
-	context.subscriptions.push(setupDisposable);
 
 	// Implement Recommend Command
 	const recommendDisposable = vscode.commands.registerCommand('flutterSwitcher.recommend', async () => {
@@ -278,79 +277,140 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(recommendDisposable);
 }
 
-async function updateFlutterConfig(startPath: string) {
+async function updateFlutterConfig(newPath: string) {
 	try {
 		const config = vscode.workspace.getConfiguration('dart');
-		await config.update('flutterSdkPath', startPath, vscode.ConfigurationTarget.Global);
-		// Also update terminal path if possible? 
-		// Updating PATH environment variable is specific to shell, harder to do reliably from extension.
-		// But VS Code's "dart.flutterSdkPath" is the key for Dart-Code extension.
+		const currentPath = config.get<string>('flutterSdkPath');
 
-		vscode.window.showInformationMessage(
-			`Updated VS Code configuration to use Flutter SDK at: ${startPath}. Please reload window.`,
-			'Reload Window'
-		).then(selection => {
-			if (selection === 'Reload Window') {
-				vscode.commands.executeCommand('workbench.action.reloadWindow');
-			}
-		});
+		if (currentPath !== newPath) {
+			await config.update('flutterSdkPath', newPath, vscode.ConfigurationTarget.Global);
+			vscode.window.showInformationMessage(`Switched SDK to: ${newPath}`);
+		}
 	} catch (e: any) {
 		throw new Error(`Failed to update config: ${e.message}`);
 	}
 }
 
-// Logic to switch SDK safely
+// Logic to switch SDK safely using Git Worktrees
 async function switchSdk(sdkPath: string, version: string) {
-	// 1. Check for uncommitted changes
-	const isDirty = await checkGitDirty(sdkPath);
-	if (isDirty) {
-		const proceed = await vscode.window.showWarningMessage(
-			'Your Flutter SDK has uncommitted changes. Switching versions might fail or mess up files. Proceed anyway?',
-			'Yes', 'Cancel'
-		);
-		if (proceed !== 'Yes') {
-			return;
-		}
+	// 1. Resolve Flutter git repository root
+	const repoRoot = await getRepoRoot(sdkPath);
+
+	// 2. Prepare the versions directory
+	const versionsDir = path.join(repoRoot, 'versions');
+	if (!fs.existsSync(versionsDir)) {
+		fs.mkdirSync(versionsDir, { recursive: true });
 	}
 
-	// 2. Switch with Progress
-	await vscode.window.withProgress({
-		location: vscode.ProgressLocation.Notification,
-		title: `Switching Flutter SDK to ${version}...`,
-		cancellable: false
-	}, async (progress, token) => {
-		// git checkout
-		try {
-			await execShell(`git checkout ${version}`, { cwd: sdkPath });
-		} catch (e: any) {
-			throw new Error(`Git checkout failed: ${e.message || e}`);
+	// 3. Normalize the target version
+	const folderName = version.replace(/^v/, '');
+
+	// 4. Compute the target worktree path
+	const targetWorktreePath = path.join(versionsDir, folderName);
+
+	// 5. Ensure the git tag exists locally
+	if (!fs.existsSync(targetWorktreePath)) {
+		await vscode.window.withProgress({
+			location: vscode.ProgressLocation.Notification,
+			title: `Fetching tags in ${repoRoot}...`,
+			cancellable: false
+		}, async () => {
+			try {
+				// Ignore failure but log warnings as per Step 5
+				await execShell('git fetch --tags', { cwd: repoRoot });
+			} catch (e: any) {
+				console.warn('Git fetch tags failed', e);
+			}
+		});
+
+		// 6. Create the worktree if missing
+		await vscode.window.withProgress({
+			location: vscode.ProgressLocation.Notification,
+			title: `Creating worktree for ${version}...`,
+			cancellable: false
+		}, async (progress) => {
+			progress.report({ message: 'git worktree add --detach...' });
+			// Using --detach to avoid branch conflicts
+			await execShell(`git worktree add --detach "${targetWorktreePath}" "${version}"`, { cwd: repoRoot });
+		});
+	}
+
+	// 7. Verify Flutter SDK structure
+	const isWindows = os.platform() === 'win32';
+	const binName = isWindows ? 'flutter.bat' : 'flutter';
+	const flutterBinPath = path.join(targetWorktreePath, 'bin', binName);
+	if (!fs.existsSync(flutterBinPath)) {
+		throw new Error(`Flutter binary not found at ${flutterBinPath}. SDK structure is invalid.`);
+	}
+
+	// 8. Detect whether Flutter is already cached
+	const toolStamp = path.join(targetWorktreePath, 'bin', 'cache', 'flutter_tools.stamp');
+	const isCached = fs.existsSync(toolStamp);
+
+	// 9. Run one-time initialization if needed
+	if (!isCached) {
+		await vscode.window.withProgress({
+			location: vscode.ProgressLocation.Notification,
+			title: `Initializing Flutter ${version} (one-time)...`,
+			cancellable: false
+		}, async (progress) => {
+			progress.report({ message: 'Running flutter precache...' });
+			try {
+				await execShell(`"${flutterBinPath}" precache`, { cwd: targetWorktreePath });
+			} catch (e: any) {
+				// Handle errors gracefully and warn the user
+				vscode.window.showWarningMessage(`Flutter precache warning: ${e.message}`);
+			}
+		});
+	}
+
+	// 10. Update global Flutter symlink
+	const currentSymlinkPath = path.join(repoRoot, 'current');
+	try {
+		if (fs.existsSync(currentSymlinkPath)) {
+			// Remove existing symlink or junction
+			fs.rmSync(currentSymlinkPath, { recursive: true, force: true });
 		}
+		// Create new symlink pointing to target worktree
+		const type = isWindows ? 'junction' : 'dir';
+		fs.symlinkSync(targetWorktreePath, currentSymlinkPath, type);
+	} catch (e: any) {
+		console.error('Symlink update failed', e);
+		vscode.window.showWarningMessage(`Failed to update global symlink: ${e.message}`);
+	}
 
-		progress.report({ message: 'Running flutter doctor...' });
+	// 11. Update VS Code Flutter SDK path
+	const config = vscode.workspace.getConfiguration('dart');
+	const currentVscodePath = config.get<string>('flutterSdkPath');
 
-		// 3. Post-switch actions
-		// run flutter doctor in a terminal so user sees it, or silently?
-		// User request says "Run flutter doctor".
-		// We'll spawn a terminal key to this task
-		const term = vscode.window.createTerminal('Flutter Version Switcher');
-		term.show();
-		term.sendText('flutter doctor');
+	// Use the symlink path for global switch consistency
+	if (currentVscodePath !== currentSymlinkPath) {
+		await config.update('flutterSdkPath', currentSymlinkPath, vscode.ConfigurationTarget.Global);
+		vscode.window.showInformationMessage(`Switched to Flutter ${version} (Global Path: ${currentSymlinkPath})`);
+	} else {
+		vscode.window.showInformationMessage(`Switched to Flutter ${version}`);
+	}
 
-		// 4. Prompt Reload
-		const selection = await vscode.window.showInformationMessage(
-			`Switched to ${version}! You should reload VS Code to ensure extensions pick up the change.`,
-			'Reload Window'
-		);
-
-		if (selection === 'Reload Window') {
-			vscode.commands.executeCommand('workbench.action.reloadWindow');
-		}
-	});
+	// 12. Skip expensive operations (Do not run doctor, clean, or force reload)
 }
 
-async function checkGitDirty(sdkPath: string): Promise<boolean> {
-	const output = await execShell('git status --porcelain', { cwd: sdkPath });
-	return output.trim().length > 0;
+async function getRepoRoot(cwd: string): Promise<string> {
+	try {
+		// Prefer git rev-parse --show-toplevel as requested.
+		const output = await execShell('git rev-parse --show-toplevel', { cwd });
+		const root = output.trim();
+
+		// Handle case where we are already inside a version worktree: .../versions/x.y.z
+		// We want the main repo root (parent of 'versions').
+		const parent = path.dirname(root);
+		if (path.basename(parent) === 'versions') {
+			return path.dirname(parent);
+		}
+
+		return root;
+	} catch (e) {
+		throw new Error(`Current SDK path is not a git repository or could not determine root: ${cwd}`);
+	}
 }
 
 // Helper to execute terminal commands
